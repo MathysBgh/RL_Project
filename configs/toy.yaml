@@ -1,0 +1,63 @@
+# Toy environment config — minimal setup for pedagogical tabular Q-learning
+# Overrides default.yaml values
+
+seed: 0
+
+episode:
+  n_weeks: 12
+  decisions_per_week: 1
+  deliveries_per_week: 2
+  lead_time_days: 5
+  mid_season_week: 99            # no mid-season introduction in toy env
+
+stores:
+  n_stores: 1
+  area_min_m2: 50
+  area_max_m2: 50
+  capacity_kg: 100
+
+products:
+  n_initial: 5
+  n_mid_season: 0
+  weight_min_kg: 0.5
+  weight_max_kg: 0.5             # fixed weight for simplicity
+
+width:
+  min_models: 5
+  max_models: 5                  # carry all products
+
+demand:
+  base_mean: 2.0
+  noise_std: 0.3
+  trend_factor: 1.0              # no trend in toy
+  new_product_scale: 1.0
+
+reward:
+  price_mean: 50.0
+  cost_mean: 20.0
+  stockout_penalty: -5.0
+  holding_cost: -0.1
+  markdown_discount: 0.3
+
+# Tabular Q-learning config
+tabular_q:
+  n_episodes: 2000
+  alpha: 0.1                     # learning rate
+  gamma: 0.99
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay: 0.995           # multiplicative per episode
+  eval_freq: 100
+  n_eval_episodes: 20
+
+action:
+  width_bins: 1                  # fixed width (carry all)
+  depth_bins: 3                  # [low, medium, high] stock
+  replenishment_bins: 3
+  use_markdown: false
+
+paths:
+  data_dir: data/
+  checkpoint_dir: checkpoints/toy/
+  log_dir: logs/toy/
+  results_dir: results/toy/

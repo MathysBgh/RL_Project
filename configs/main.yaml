@@ -1,0 +1,93 @@
+# Main environment config -- full 5-store, 25-product DQN setup
+# Overrides default.yaml values where needed
+
+seed: 42
+
+episode:
+  n_weeks: 12
+  decisions_per_week: 2
+  decision_day_offsets: [0, 3]
+  lead_time_days: 5
+  mid_season_step: 12
+
+stores:
+  n_stores: 1
+  area_min_m2: 25
+  area_max_m2: 75
+  capacity_kg: 300
+
+products:
+  n_initial: 10
+  n_mid_season: 0
+  weight_min_kg: 0.2
+  weight_max_kg: 2.0
+
+width:
+  min_models: 3
+  max_models: 10
+
+demand:
+  base_mean: 3.0
+  noise_std: 0.5
+  trend_factor: 0.95
+  new_product_scale: 0.8
+
+reward:
+  price_mean: 50.0
+  cost_mean: 20.0
+  stockout_penalty: -5.0
+  holding_cost_per_unit_per_day: -0.02
+  unit_order_cost: 0.5
+  leftover_fraction: 0.3
+  markdown_discount: 0.3
+  reward_scale: 1000.0       # Q-values stay ~[-10, +10], prevents Bellman target explosion
+  coverage_shape_weight: 25.0  # small shaping bonus (25 pre-scale = 0.025 post-scale)
+                               # time-decays to 0 at end of season
+
+rl:
+  gamma: 0.99
+  lr: 1e-4
+  batch_size: 64
+  replay_buffer_size: 100000
+  epsilon_end: 0.05              # kept for backward compat; overridden by schedule below
+  target_update_freq: 500
+  n_episodes_train: 5000
+  n_episodes_eval: 50
+  eval_freq: 50
+  hidden_dims: [256, 256]
+
+  # Piecewise linear epsilon schedule (episode-based)
+  # Combined with optimistic init: greedy fraction (1-ε) grows slowly,
+  # so inflated Q-values guide exploration before Bellman corrects them.
+  epsilon_schedule:
+    - [0,    0.70]   # ep 0:    30% greedy from the start (optimistic guides these)
+    - [1000, 0.50]   # ep 1000: 50% greedy — main learning phase
+    - [2000, 0.20]   # ep 2000: 80% greedy — refinement
+    - [3000, 0.12]   # ep 3000: 95% greedy — convergence
+    - [4000, 0.05]   # ep 3000: 95% greedy — convergence
+
+  # Optimistic initialization: output layer bias set to +5
+  # Q-values live in [-10, +10] (reward_scale=1000), so +5 is meaningful.
+  # Forces early exploration of under-visited (state, action) pairs.
+  optimistic_init: 1.0
+
+action:
+  width_bins: 3
+  depth_bins: 3
+  replenishment_bins: 3
+  use_markdown: true
+
+# ── PPO-specific hyperparameters ────────────────────────────────────────────
+ppo:
+  clip_epsilon: 0.2            # PPO clip parameter
+  n_epochs: 4                  # gradient epochs per rollout
+  gae_lambda: 0.95             # GAE lambda
+  value_coef: 0.5              # weight of value loss
+  entropy_coef: 0.01           # entropy bonus (exploration)
+  n_episodes_per_update: 4     # collect this many episodes before each update
+
+paths:
+  data_dir: data/
+  checkpoint_dir: checkpoints/main/
+  log_dir: logs/main/
+  results_dir: results/main/

@@ -1,0 +1,90 @@
+# Default configuration for the retail RL project
+# All other configs inherit / override from this base
+
+seed: 42
+
+# ── Episode ────────────────────────────────────────────────────────────────────
+episode:
+  n_weeks: 12                    # total episode length in weeks
+  decisions_per_week: 2          # 2 decisions per week (Monday and Thursday)
+  decision_day_offsets: [0, 3]   # Monday (day 0 of week) and Thursday (day 3 of week)
+  lead_time_days: 5              # replenishment lead time in days (deterministic)
+  mid_season_step: 12            # decision step 12 = start of week 6 (0-indexed)
+
+# ── Stores ─────────────────────────────────────────────────────────────────────
+stores:
+  n_stores: 5
+  area_min_m2: 25
+  area_max_m2: 75
+  capacity_kg: 300               # simplified: each store has same max weight capacity
+
+# ── Products ───────────────────────────────────────────────────────────────────
+products:
+  n_initial: 20                  # products available at season start
+  n_mid_season: 5                # products introduced at mid_season_step
+  weight_min_kg: 0.2
+  weight_max_kg: 2.0
+
+# ── Store width limits (models per store, fn of area) ──────────────────────────
+width:
+  min_models: 5
+  max_models: 12
+  # linear mapping: width = min_models + floor((area - area_min) / (area_max - area_min) * (max_models - min_models))
+
+# ── Demand ─────────────────────────────────────────────────────────────────────
+demand:
+  base_mean: 3.0                 # units/product/week (store-average baseline; divided by 7 for daily)
+  noise_std: 0.5                 # noise on log-demand
+  trend_factor: 0.95             # demand slightly decays over season (fashion)
+  new_product_scale: 0.8         # new products start at this fraction of base
+
+# ── Reward ─────────────────────────────────────────────────────────────────────
+reward:
+  price_mean: 50.0               # average selling price (EUR)
+  cost_mean: 20.0                # average product cost (EUR)
+  stockout_penalty: -5.0         # per lost-sale unit per day
+  holding_cost_per_unit_per_day: -0.02  # daily holding cost per unit
+  unit_order_cost: 0.5           # cost per unit ordered (per decision)
+  leftover_fraction: 0.3         # fraction of margin lost as markdown at episode end
+  markdown_discount: 0.3         # fraction of price lost on markdown (UI/display)
+  reward_scale: 1000.0           # divide stored rewards by this before DQN update
+                                 # keeps Q-values in [-10, +10] range → stable Bellman targets
+  coverage_shape_weight: 0.0     # optional shaping bonus (0 = disabled)
+                                 # rewards adequate stock position early in season
+                                 # time-decays to 0 by step 23 to avoid end-of-season overstocking
+
+# ── RL ─────────────────────────────────────────────────────────────────────────
+rl:
+  gamma: 0.99
+  lr: 1e-4
+  batch_size: 64
+  replay_buffer_size: 50000
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_steps: 10000
+  target_update_freq: 500        # steps between target network updates
+  n_episodes_train: 500
+  n_episodes_eval: 50
+  eval_freq: 50                  # evaluate every N training episodes
+  hidden_dims: [128, 128]
+
+# ── Action space ───────────────────────────────────────────────────────────────
+# Flat discrete index: width_bins x depth_bins x replenishment_bins x markdown_bins
+#   use_markdown=true  -> 3 x 3 x 3 x 2 = 54 actions per store
+#   use_markdown=false -> 3 x 3 x 3 x 1 = 27 actions per store
+action:
+  # width_target: fraction of store max width to carry -> [low=0.5, medium=0.75, high=1.0]
+  width_bins: 3
+  # depth_regime: weeks-of-supply target -> [shallow=1.5w, medium=3.0w, deep=5.0w]
+  depth_bins: 3
+  # replenishment_intensity: fraction of gap to fill -> [none=0.0, moderate=0.5, aggressive=1.0]
+  replenishment_bins: 3
+  # markdown_trigger: binary flag (0=no, 1=yes); set false to reduce action space to 27
+  use_markdown: true
+
+# ── Paths ──────────────────────────────────────────────────────────────────────
+paths:
+  data_dir: data/
+  checkpoint_dir: checkpoints/
+  log_dir: logs/
+  results_dir: results/
