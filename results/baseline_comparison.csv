@@ -1,6 +1,8 @@
 Rank,Policy,Mean reward,Std reward,vs Random (%),Min,Max
 1,Forecast + SS,6309.0,713.8,54.9,4496.7,7402.9
-2,DQN (best ckpt),5463.1,783.3,34.2,3597.0,6770.2
-3,Similarity heuristic,4104.6,801.7,0.8,2550.7,5550.0
-4,Random,4072.3,890.7,0.0,2519.9,5772.2
-5,Static template,2478.2,806.3,-39.1,729.4,4130.5
+2,PPO (best ckpt),5573.1,797.9,36.9,3712.6,6818.6
+3,DQN (best ckpt),5098.8,822.2,25.2,3074.8,6459.7
+4,SARSA (best ckpt),4732.5,815.4,16.2,2898.5,6246.4
+5,Similarity heuristic,4104.6,801.7,0.8,2550.7,5550.0
+6,Random,4072.3,890.7,0.0,2519.9,5772.2
+7,Static template,2478.2,806.3,-39.1,729.4,4130.5
