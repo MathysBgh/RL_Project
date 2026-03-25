@@ -49,9 +49,10 @@ from src.baselines.similarity_heuristic import SimilarityHeuristicBaseline
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def make_env(cfg, stores, products, scorer, seed):
+def make_env(cfg, stores, products, scorer, seed, hist_stats=None):
     """Create a fresh RetailEnv instance (avoids state bleed between baselines)."""
-    return RetailEnv(cfg, stores=stores, products=products, scorer=scorer, seed=seed)
+    return RetailEnv(cfg, stores=stores, products=products, scorer=scorer,
+                     hist_stats=hist_stats, seed=seed)
 
 
 def run_random(env: RetailEnv, n_episodes: int, seed: int) -> dict:
@@ -95,7 +96,8 @@ def _eval_checkpoint(env, agent, n_episodes: int, seed: int) -> dict:
             "rewards":     rewards}
 
 
-def run_dqn(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict | None:
+def run_dqn(cfg, stores, products, scorer, n_episodes: int, seed: int,
+            hist_stats=None) -> dict | None:
     """Load best DQN checkpoint and evaluate greedily."""
     ckpt = ROOT / cfg["paths"]["checkpoint_dir"] / "best_dqn.pt"
     if not ckpt.exists():
@@ -106,13 +108,14 @@ def run_dqn(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict |
     except ImportError:
         print("  [skip] PyTorch not available.")
         return None
-    env   = make_env(cfg, stores, products, scorer, seed)
+    env   = make_env(cfg, stores, products, scorer, seed, hist_stats=hist_stats)
     agent = DQNAgent(obs_dim=env.obs_size, n_actions=env.n_actions, cfg=cfg, seed=seed)
     agent.load(str(ckpt))
     return _eval_checkpoint(env, agent, n_episodes, seed)
 
 
-def run_sarsa(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict | None:
+def run_sarsa(cfg, stores, products, scorer, n_episodes: int, seed: int,
+              hist_stats=None) -> dict | None:
     """Load best SARSA checkpoint and evaluate greedily."""
     ckpt = ROOT / cfg["paths"]["checkpoint_dir"] / "best_sarsa.pt"
     if not ckpt.exists():
@@ -123,13 +126,14 @@ def run_sarsa(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict
     except ImportError:
         print("  [skip] PyTorch not available.")
         return None
-    env   = make_env(cfg, stores, products, scorer, seed)
+    env   = make_env(cfg, stores, products, scorer, seed, hist_stats=hist_stats)
     agent = SARSAAgent(obs_dim=env.obs_size, n_actions=env.n_actions, cfg=cfg, seed=seed)
     agent.load(str(ckpt))
     return _eval_checkpoint(env, agent, n_episodes, seed)
 
 
-def run_ppo(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict | None:
+def run_ppo(cfg, stores, products, scorer, n_episodes: int, seed: int,
+            hist_stats=None) -> dict | None:
     """Load best PPO checkpoint and evaluate greedily."""
     ckpt = ROOT / cfg["paths"]["checkpoint_dir"] / "best_ppo.pt"
     if not ckpt.exists():
@@ -140,10 +144,46 @@ def run_ppo(cfg, stores, products, scorer, n_episodes: int, seed: int) -> dict |
     except ImportError:
         print("  [skip] PyTorch not available.")
         return None
-    env   = make_env(cfg, stores, products, scorer, seed)
+    env   = make_env(cfg, stores, products, scorer, seed, hist_stats=hist_stats)
     agent = PPOAgent(obs_dim=env.obs_size, n_actions=env.n_actions, cfg=cfg, seed=seed)
     agent.load(str(ckpt))
     return _eval_checkpoint(env, agent, n_episodes, seed)
+
+
+def run_mc(cfg, stores, products, scorer, n_episodes: int, seed: int,
+           hist_stats=None) -> dict | None:
+    """Load best MC Step-Bandit checkpoint and evaluate greedily."""
+    ckpt = ROOT / cfg["paths"]["checkpoint_dir"] / "best_mc.npz"
+    if not ckpt.exists():
+        print(f"  [skip] MC checkpoint not found: {ckpt}")
+        return None
+    from src.agents.mc_step_bandit import MCStepBanditAgent
+    from src.training.train_mc import REDUCED_TO_ENV
+    env   = make_env(cfg, stores, products, scorer, seed, hist_stats=hist_stats)
+    # Detect reduced vs full action space from checkpoint
+    data = np.load(str(ckpt))
+    n_actions_ckpt = data["q_table"].shape[1]
+    use_reduced = (n_actions_ckpt == len(REDUCED_TO_ENV))
+    agent = MCStepBanditAgent(n_steps=24, n_actions=n_actions_ckpt, seed=seed)
+    agent.load(str(ckpt))
+    rewards = []
+    for ep in range(n_episodes):
+        obs, _ = env.reset(seed=seed + ep)
+        done = False
+        ep_reward = 0.0
+        step = 0
+        while not done:
+            action = agent.select_action(step, training=False)
+            env_action = REDUCED_TO_ENV[action] if use_reduced else action
+            actions = [env_action] * env.n_stores
+            obs, reward, terminated, truncated, _ = env.step(actions)
+            done = terminated or truncated
+            ep_reward += reward
+            step += 1
+        rewards.append(ep_reward)
+    return {"mean_reward": float(np.mean(rewards)),
+            "std_reward":  float(np.std(rewards)),
+            "rewards": rewards}
 
 
 # ── main comparison ───────────────────────────────────────────────────────────
@@ -161,6 +201,7 @@ def run_comparison(cfg: dict, n_episodes: int = 20, seed: int = 9999) -> pd.Data
 
     scorer = AnalogScorer(products, historical_sales, analog_sim)
     scorer.fit([s.store_id for s in stores])
+    hist_stats = scorer.all_hist_stats([s.store_id for s in stores])
 
     results = {}
 
@@ -210,7 +251,8 @@ def run_comparison(cfg: dict, n_episodes: int = 20, seed: int = 9999) -> pd.Data
     # ── 4. DQN best checkpoint ────────────────────────────────────────────────
     print(f"\n[5/7] DQN (best checkpoint)  ({n_episodes} episodes)...")
     t0 = time.time()
-    dqn_result = run_dqn(cfg, stores, products, scorer, n_episodes, seed)
+    dqn_result = run_dqn(cfg, stores, products, scorer, n_episodes, seed,
+                         hist_stats=hist_stats)
     if dqn_result is not None:
         results["DQN (best ckpt)"] = dqn_result
         print(f"      mean={dqn_result['mean_reward']:,.0f}  "
@@ -220,7 +262,8 @@ def run_comparison(cfg: dict, n_episodes: int = 20, seed: int = 9999) -> pd.Data
     # ── 5. SARSA best checkpoint ──────────────────────────────────────────────
     print(f"\n[6/7] SARSA (best checkpoint)  ({n_episodes} episodes)...")
     t0 = time.time()
-    sarsa_result = run_sarsa(cfg, stores, products, scorer, n_episodes, seed)
+    sarsa_result = run_sarsa(cfg, stores, products, scorer, n_episodes, seed,
+                             hist_stats=hist_stats)
     if sarsa_result is not None:
         results["SARSA (best ckpt)"] = sarsa_result
         print(f"      mean={sarsa_result['mean_reward']:,.0f}  "
@@ -230,11 +273,23 @@ def run_comparison(cfg: dict, n_episodes: int = 20, seed: int = 9999) -> pd.Data
     # ── 6. PPO best checkpoint ────────────────────────────────────────────────
     print(f"\n[7/7] PPO (best checkpoint)  ({n_episodes} episodes)...")
     t0 = time.time()
-    ppo_result = run_ppo(cfg, stores, products, scorer, n_episodes, seed)
+    ppo_result = run_ppo(cfg, stores, products, scorer, n_episodes, seed,
+                         hist_stats=hist_stats)
     if ppo_result is not None:
         results["PPO (best ckpt)"] = ppo_result
         print(f"      mean={ppo_result['mean_reward']:,.0f}  "
               f"std={ppo_result['std_reward']:,.0f}  "
+              f"({time.time()-t0:.1f}s)")
+
+    # ── 7. MC Step-Bandit best checkpoint ────────────────────────────────────
+    print(f"\n[8/8] MC Step-Bandit (best checkpoint)  ({n_episodes} episodes)...")
+    t0 = time.time()
+    mc_result = run_mc(cfg, stores, products, scorer, n_episodes, seed,
+                       hist_stats=hist_stats)
+    if mc_result is not None:
+        results["MC Bandit (best ckpt)"] = mc_result
+        print(f"      mean={mc_result['mean_reward']:,.0f}  "
+              f"std={mc_result['std_reward']:,.0f}  "
               f"({time.time()-t0:.1f}s)")
 
     # ── Build comparison DataFrame ────────────────────────────────────────────

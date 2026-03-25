@@ -118,6 +118,7 @@ class ForecastSafetyStockBaseline:
 
     def evaluate(self, n_episodes: int = 10, seed: int = 0) -> dict:
         """Run n_episodes and return average episode reward."""
+        unit_order_cost = self.env._rcfg.get("unit_order_cost", 0.5)
         rewards = []
         for ep in range(n_episodes):
             obs, _ = self.env.reset(seed=seed + ep)
@@ -141,7 +142,10 @@ class ForecastSafetyStockBaseline:
                 # Step with no-op actions (replenishment already placed)
                 # We use a patched step that skips order placement
                 obs, reward, terminated, truncated, info = self.env._step_no_order()
-                ep_reward += reward
+
+                # Charge unit_order_cost (env.step charges it, _step_no_order does not)
+                order_cost = sum(float(q.sum()) for q in all_quantities) * unit_order_cost
+                ep_reward += reward - order_cost
                 done = terminated or truncated
             rewards.append(ep_reward)
         return {

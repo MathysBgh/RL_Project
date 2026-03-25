@@ -42,7 +42,7 @@ from ..environment.pipeline import ReplenishmentPipeline
 
 
 # Depth regime -> target weeks of supply
-DEPTH_WEEKS_OF_SUPPLY = [1.5, 3.0, 5.0]   # shallow, medium, deep
+DEPTH_WEEKS_OF_SUPPLY = [1.0, 2.0, 3.0, 4.0, 5.0]   # very shallow, shallow, medium, deep, very deep
 
 # Replenishment intensity -> fraction of gap to fill
 REPLENISHMENT_INTENSITY = [0.0, 0.5, 1.0]  # none, moderate, aggressive
@@ -81,6 +81,8 @@ class DeterministicAllocator:
         action: dict,
         products: list[Product],
         current_day: int = 0,
+        hist_mean: np.ndarray | None = None,
+        hist_std: np.ndarray | None = None,
     ) -> np.ndarray:
         """
         Compute replenishment quantities for one store, one decision step.
@@ -96,6 +98,12 @@ class DeterministicAllocator:
         products : list[Product]
         current_day : int
             Current absolute day (used for pipeline_buckets).
+        hist_mean : np.ndarray | None, shape (n_products,)
+            Pre-season per-product mean weekly demand. If provided, used as
+            demand proxy instead of the score-based heuristic.
+        hist_std : np.ndarray | None, shape (n_products,)
+            Pre-season per-product std weekly demand. If provided, adds a
+            safety stock term to the target.
 
         Returns
         -------
@@ -138,14 +146,23 @@ class DeterministicAllocator:
         pipeline_3_5 = buckets[1]
         # pipeline_6p = buckets[2]  # not used in gap formula
 
+        safety_factor = self.cfg.get("allocator", {}).get("safety_factor", 1.0)
+
         for idx in selected:
             # Skip inactive products (score was set to -1.0)
             if not active_mask[idx]:
                 continue
-            # Demand proxy: score x avg_demand (higher score -> more expected demand)
-            score_val = max(active_scores[idx], 0.01)
-            expected_demand = self.avg_demand * (0.5 + score_val)
-            target_stock = int(np.ceil(expected_demand * depth_wos))
+
+            # Demand proxy: use per-product historical stats if available,
+            # otherwise fall back to score-based heuristic
+            if hist_mean is not None and hist_mean[idx] > 0:
+                expected_demand = float(hist_mean[idx])
+                safety = float(hist_std[idx]) * safety_factor if hist_std is not None else 0.0
+            else:
+                score_val = max(active_scores[idx], 0.01)
+                expected_demand = self.avg_demand * (0.5 + score_val)
+                safety = 0.0
+            target_stock = int(np.ceil(expected_demand * depth_wos + safety))
 
             # Only count reliable near-term arrivals (0-5 days) as coverage
             soon_arriving = int(pipeline_0_2[idx]) + int(pipeline_3_5[idx])

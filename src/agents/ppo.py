@@ -150,7 +150,7 @@ class PPOAgent:
         ppo = cfg.get("ppo", {})
 
         self.gamma       = float(rl["gamma"])
-        self.lr          = float(rl["lr"])
+        self.lr          = float(ppo.get("lr", rl["lr"]))
         hidden_dims      = rl["hidden_dims"]
 
         self.clip_epsilon          = float(ppo.get("clip_epsilon",          0.2))
@@ -159,6 +159,7 @@ class PPOAgent:
         self.value_coef            = float(ppo.get("value_coef",            0.5))
         self.entropy_coef          = float(ppo.get("entropy_coef",          0.01))
         self.n_episodes_per_update = int(  ppo.get("n_episodes_per_update", 4))
+        self.mini_batch_size       = int(  ppo.get("mini_batch_size",       0))  # 0 = full batch
 
         self.net       = ActorCritic(obs_dim, n_actions, hidden_dims).to(self.device)
         self.optimizer = optim.Adam(self.net.parameters(), lr=self.lr, eps=1e-5)
@@ -227,41 +228,47 @@ class PPOAgent:
         # Normalize advantages
         adv_t = (adv_t - adv_t.mean()) / (adv_t.std() + 1e-8)
 
-        # ── Multiple gradient epochs ──────────────────────────────────────────
+        # ── Multiple gradient epochs with mini-batching ─────────────────────
         total_loss = 0.0
         n = len(states_t)
+        mb = self.mini_batch_size if self.mini_batch_size > 0 else n
+        n_updates = 0
 
         for _ in range(self.n_epochs):
-            # Shuffle mini-batch indices
             idx = torch.randperm(n, device=self.device)
+            for start in range(0, n, mb):
+                batch_idx = idx[start:start + mb]
 
-            log_probs, entropy, values_pred = self.net.evaluate(states_t[idx], actions_t[idx])
-            ratio = torch.exp(log_probs - old_lp_t[idx])
+                log_probs, entropy, values_pred = self.net.evaluate(
+                    states_t[batch_idx], actions_t[batch_idx]
+                )
+                ratio = torch.exp(log_probs - old_lp_t[batch_idx])
 
-            # Clipped surrogate actor loss
-            adv_batch = adv_t[idx]
-            surr1 = ratio * adv_batch
-            surr2 = torch.clamp(ratio, 1 - self.clip_epsilon, 1 + self.clip_epsilon) * adv_batch
-            actor_loss = -torch.min(surr1, surr2).mean()
+                # Clipped surrogate actor loss
+                adv_batch = adv_t[batch_idx]
+                surr1 = ratio * adv_batch
+                surr2 = torch.clamp(ratio, 1 - self.clip_epsilon, 1 + self.clip_epsilon) * adv_batch
+                actor_loss = -torch.min(surr1, surr2).mean()
 
-            # Value function loss
-            value_loss = nn.functional.mse_loss(values_pred, ret_t[idx])
+                # Value function loss
+                value_loss = nn.functional.mse_loss(values_pred, ret_t[batch_idx])
 
-            # Entropy bonus (encourages exploration)
-            entropy_loss = -entropy.mean()
+                # Entropy bonus (encourages exploration)
+                entropy_loss = -entropy.mean()
 
-            loss = actor_loss + self.value_coef * value_loss + self.entropy_coef * entropy_loss
+                loss = actor_loss + self.value_coef * value_loss + self.entropy_coef * entropy_loss
 
-            self.optimizer.zero_grad()
-            loss.backward()
-            nn.utils.clip_grad_norm_(self.net.parameters(), max_norm=0.5)
-            self.optimizer.step()
+                self.optimizer.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(self.net.parameters(), max_norm=0.5)
+                self.optimizer.step()
 
-            total_loss += float(loss.item())
+                total_loss += float(loss.item())
+                n_updates += 1
 
         self.buffer.clear()
         self._step_count += 1
-        return total_loss / self.n_epochs
+        return total_loss / max(n_updates, 1)
 
     def _compute_gae(
         self,

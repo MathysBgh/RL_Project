@@ -1,10 +1,12 @@
 """
-Training script for the main DQN agent.
+Training script for the improved DQN agent.
 
-Architecture:
-  - One shared DQN acts per-store (same network, different store obs).
-  - At each step, the agent acts once per store (n_stores actions per episode-step).
-  - Transitions are stored per-store (each store contributes independently to the buffer).
+Improvements over the original training loop:
+  - Action masking: blocks suboptimal actions based on inventory state
+  - N-step transitions: passes store_idx for per-store n-step buffers
+  - Multiple gradient updates per environment step
+  - Logs current learning rate
+  - Supports longer training schedules (3000+ episodes)
 
 Usage:
     python -m src.training.train_dqn --config configs/main.yaml
@@ -53,6 +55,7 @@ def train_dqn(cfg: dict, verbose: bool = True) -> DQNAgent:
     # Per-store obs size
     per_store_obs = env.obs_size
     n_actions = env.n_actions
+    n_products = len(products)
     reward_scale = float(cfg["reward"].get("reward_scale", 1.0))
 
     agent = DQNAgent(
@@ -80,26 +83,27 @@ def train_dqn(cfg: dict, verbose: bool = True) -> DQNAgent:
         done = False
         ep_reward = 0.0
         ep_losses = []
+        env_step = 0
         prev_store_obs = _split_obs(obs_full, env.n_stores, per_store_obs)
 
         while not done:
-            # One action per store (shared policy)
-            actions = [
-                agent.select_action(prev_store_obs[s], training=True)
-                for s in range(env.n_stores)
-            ]
+            # One action per store (shared policy) with action masking
+            actions = []
+            for s in range(env.n_stores):
+                mask = agent.compute_action_mask(
+                    prev_store_obs[s], n_products, env._step
+                )
+                action = agent.select_action(
+                    prev_store_obs[s], training=True, action_mask=mask
+                )
+                actions.append(action)
 
             obs_full, reward, terminated, truncated, info = env.step(actions)
             done = terminated or truncated
             curr_store_obs = _split_obs(obs_full, env.n_stores, per_store_obs)
 
-            # Store one transition per store using that store's LOCAL reward,
-            # scaled by reward_scale so Q-values stay in a stable range.
-            # Stores are independent in Phase 1 (no shared warehouse, no
-            # cross-store coupling), so store i's action only affects store i's
-            # inventory and reward. Using global_reward/n_stores would add
-            # noise from other stores' demand outcomes, harming credit assignment.
-            store_rewards = info["store_rewards"]  # list[float], length n_stores
+            # Store one transition per store with n-step returns
+            store_rewards = info["store_rewards"]
             for s in range(env.n_stores):
                 agent.store_transition(
                     state=prev_store_obs[s],
@@ -107,6 +111,7 @@ def train_dqn(cfg: dict, verbose: bool = True) -> DQNAgent:
                     reward=store_rewards[s] / reward_scale,
                     next_state=curr_store_obs[s],
                     done=done,
+                    store_idx=s,
                 )
 
             loss = agent.update()
@@ -115,10 +120,11 @@ def train_dqn(cfg: dict, verbose: bool = True) -> DQNAgent:
 
             ep_reward += reward
             prev_store_obs = curr_store_obs
+            env_step += 1
 
         mean_loss = float(np.mean(ep_losses)) if ep_losses else 0.0
 
-        # Periodic evaluation — ep-dependent seed for varied trajectories
+        # Periodic evaluation
         eval_reward = float("nan")
         if ep % eval_freq == 0:
             eval_reward = _evaluate_dqn(
@@ -129,9 +135,11 @@ def train_dqn(cfg: dict, verbose: bool = True) -> DQNAgent:
                 best_eval_reward = eval_reward
                 agent.save(str(ckpt_dir / "best_dqn.pt"))
             if verbose:
+                lr = agent.optimizer.param_groups[0]['lr']
                 print(
                     f"[DQN] eval ep={ep:4d} | "
-                    f"mean_reward={eval_reward:.1f} | best={best_eval_reward:.1f}"
+                    f"mean_reward={eval_reward:.1f} | best={best_eval_reward:.1f} | "
+                    f"lr={lr:.2e}"
                 )
 
         logger.log(
@@ -171,6 +179,7 @@ def _evaluate_dqn(cfg, stores, products, historical_sales, analog_sim, agent, n_
     env = RetailEnv(cfg, stores=stores, products=products, scorer=scorer,
                     hist_stats=hist_stats, seed=seed)
     per_store_obs = env.obs_size
+    n_products = len(products)
     rewards = []
 
     for ep in range(n_eval):
@@ -180,10 +189,16 @@ def _evaluate_dqn(cfg, stores, products, historical_sales, analog_sim, agent, n_
         prev_store_obs = _split_obs(obs_full, env.n_stores, per_store_obs)
 
         while not done:
-            actions = [
-                agent.select_action(prev_store_obs[s], training=False)
-                for s in range(env.n_stores)
-            ]
+            actions = []
+            for s in range(env.n_stores):
+                # Use action masking at eval time too
+                mask = agent.compute_action_mask(
+                    prev_store_obs[s], n_products, env._step
+                )
+                action = agent.select_action(
+                    prev_store_obs[s], training=False, action_mask=mask
+                )
+                actions.append(action)
             obs_full, reward, terminated, truncated, _ = env.step(actions)
             done = terminated or truncated
             ep_reward += reward

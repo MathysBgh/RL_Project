@@ -18,7 +18,7 @@ Time model:
     (3 days for Monday step, 4 days for Thursday step)
   - Lead time = 5 days (deterministic)
 
-Observation space per store (obs_size = 7 + 10*n_products):
+Observation space per store (obs_size = 7 + 15*n_products):
   Global timing (3 values):
     week_idx / 11.0
     decision_within_week (0.0=Monday, 1.0=Thursday)
@@ -28,7 +28,7 @@ Observation space per store (obs_size = 7 + 10*n_products):
     max_models / 12.0
     used_capacity_kg / capacity_kg
     remaining_capacity_kg / capacity_kg
-  Per product (12 values each):
+  Per product (15 values each):
     on_hand / 50.0
     recent_sales / 20.0
     active_flag
@@ -41,6 +41,9 @@ Observation space per store (obs_size = 7 + 10*n_products):
     rolling_mean_sales / 20.0      (mean over last 8 steps = 4 weeks)
     historical_mean_sales / 10.0   (pre-season weekly mean, fixed during episode)
     historical_std_sales / 5.0     (pre-season weekly std,  fixed during episode)
+    target_stock / 20.0            (baseline's (s,S) target: 2*mean + 1.5*std)
+    gap / 15.0                     (max(0, target - on_hand - pipeline))
+    coverage_ratio / 2.0           (coverage / target, clipped to [0,1])
 
 Action space (per store):
   Discrete: width_bins x depth_bins x replenishment_bins x (2 if markdown else 1)
@@ -175,8 +178,9 @@ class RetailEnv:
             * (2 if self.use_markdown else 1)
         )
 
-        # Observation size per store: 7 global+store features + 12 per product
-        self.obs_size = 7 + 12 * self.n_products
+        # Observation size per store: 7 global+store features + 15 per product
+        # 12 original + 3 enriched (target_stock, gap, coverage_ratio)
+        self.obs_size = 7 + 15 * self.n_products
 
         # These are reset each episode
         self._step: int = 0           # current RL step (0..23)
@@ -399,6 +403,8 @@ class RetailEnv:
                 action=action,
                 products=self.products,
                 current_day=self._current_day,
+                hist_mean=self._hist_mean[store_idx],
+                hist_std=self._hist_std[store_idx],
             )
         # Default: simple proportional replenishment
         return self._default_allocate(store_idx, action)
@@ -421,6 +427,8 @@ class RetailEnv:
             action=action,
             products=self.products,
             current_day=self._current_day,
+            hist_mean=self._hist_mean[store_idx],
+            hist_std=self._hist_std[store_idx],
         )
 
     def _refresh_scores(self) -> None:
@@ -452,7 +460,8 @@ class RetailEnv:
         """
         Build flat observation vector.
 
-        Shape: (n_stores * obs_size,) where obs_size = 7 + 12*n_products
+        Shape: (n_stores * obs_size,) where obs_size = 7 + 15*n_products
+        (12 original per-product features + 3 enriched: target_stock, gap, coverage_ratio)
         """
         obs_parts = []
 
@@ -520,7 +529,29 @@ class RetailEnv:
             hist_mean_norm = np.clip(hist_mean / 10.0, 0.0, 1.0)
             hist_std_norm = np.clip(hist_std / 5.0, 0.0, 1.0)
 
-            # Stack per-product features: shape (n_products, 12) -> flatten to (n_products*12,)
+            # ── Enriched features: encode the baseline's (s,S) logic ──────────
+            # target_stock = forecast_weeks * hist_mean + safety_factor * hist_std
+            # This is exactly what the Forecast+SS baseline computes.
+            safety_factor = self.cfg.get("allocator", {}).get("safety_factor", 1.5)
+            forecast_weeks = 2.0
+            target_stock = forecast_weeks * hist_mean + safety_factor * hist_std
+            target_stock = np.maximum(target_stock, 1.0) * active_flag
+
+            # coverage = on_hand + reliable pipeline (arriving within lead time)
+            coverage = on_hand + pipeline_0_2 + pipeline_3_5
+
+            # gap = how many units short of target (positive = need to order)
+            gap = np.maximum(0.0, target_stock - coverage)
+
+            # coverage_ratio = what fraction of target we already have (0=empty, 1+=fully covered)
+            coverage_ratio = np.where(target_stock > 0, coverage / target_stock, 0.0)
+
+            # Normalize enriched features
+            target_stock_norm = np.clip(target_stock / 20.0, 0.0, 1.0)
+            gap_norm = np.clip(gap / 15.0, 0.0, 1.0)
+            coverage_ratio_norm = np.clip(coverage_ratio, 0.0, 2.0) / 2.0
+
+            # Stack per-product features: shape (n_products, 15) -> flatten
             per_product = np.stack([
                 on_hand_norm,
                 recent_sales_norm,
@@ -534,7 +565,10 @@ class RetailEnv:
                 rolling_mean_norm,
                 hist_mean_norm,
                 hist_std_norm,
-            ], axis=1).flatten()  # shape (n_products * 12,) with features grouped by product
+                target_stock_norm,
+                gap_norm,
+                coverage_ratio_norm,
+            ], axis=1).flatten()  # shape (n_products * 15,) with features grouped by product
 
             store_obs = np.concatenate([
                 global_timing,

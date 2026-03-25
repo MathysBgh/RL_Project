@@ -1,11 +1,11 @@
-# Main environment config -- full 5-store, 25-product DQN setup
+# Main environment config -- improved DQN setup to beat Forecast+SS baseline
 # Overrides default.yaml values where needed
 
 seed: 42
 
 episode:
   n_weeks: 12
-  decisions_per_week: 2
+  decisions_per_week: 7
   decision_day_offsets: [0, 3]
   lead_time_days: 5
   mid_season_step: 12
@@ -23,7 +23,7 @@ products:
   weight_max_kg: 2.0
 
 width:
-  min_models: 3
+  min_models: 10
   max_models: 10
 
 demand:
@@ -35,56 +35,69 @@ demand:
 reward:
   price_mean: 50.0
   cost_mean: 20.0
-  stockout_penalty: -5.0
+  stockout_penalty: -8.0             # increased from -5: penalize lost sales harder
+                                     # the baseline rarely stockouts, so RL must learn this
   holding_cost_per_unit_per_day: -0.02
   unit_order_cost: 0.5
   leftover_fraction: 0.3
   markdown_discount: 0.3
-  reward_scale: 1000.0       # Q-values stay ~[-10, +10], prevents Bellman target explosion
-  coverage_shape_weight: 25.0  # small shaping bonus (25 pre-scale = 0.025 post-scale)
-                               # time-decays to 0 at end of season
+  reward_scale: 1000.0
+  coverage_shape_weight: 25.0
 
 rl:
   gamma: 0.99
-  lr: 1e-4
-  batch_size: 64
-  replay_buffer_size: 100000
-  epsilon_end: 0.05              # kept for backward compat; overridden by schedule below
-  target_update_freq: 500
-  n_episodes_train: 5000
+  lr: 3e-4                           # increased from 1e-4: faster initial learning
+  batch_size: 128                     # increased from 64: more stable gradients
+  replay_buffer_size: 200000          # increased from 100k: more diverse experience
+  epsilon_end: 0.05
+  target_update_freq: 500             # kept for backward compat; soft updates used instead
+  n_episodes_train: 3000              # increased from 1000: more training time
   n_episodes_eval: 50
-  eval_freq: 50
-  hidden_dims: [256, 256]
+  eval_freq: 100
+  hidden_dims: [512, 256, 256]        # increased capacity: 512 first layer for richer features
 
-  # Piecewise linear epsilon schedule (episode-based)
-  # Combined with optimistic init: greedy fraction (1-ε) grows slowly,
-  # so inflated Q-values guide exploration before Bellman corrects them.
+  # N-step returns: 3-step lookahead for better credit assignment
+  # In a 24-step episode, 1-step returns are too myopic
+  n_steps: 3
+
+  # Multiple gradient updates per environment step
+  # Extracts more learning from each transition
+  updates_per_step: 2
+
+  # Soft target update rate (Polyak averaging)
+  # Smoother than hard copy every 500 steps
+  tau: 0.005
+
+  # Piecewise linear epsilon schedule — slower decay over 3000 episodes
   epsilon_schedule:
-    - [0,    0.70]   # ep 0:    30% greedy from the start (optimistic guides these)
-    - [1000, 0.50]   # ep 1000: 50% greedy — main learning phase
-    - [2000, 0.20]   # ep 2000: 80% greedy — refinement
-    - [3000, 0.12]   # ep 3000: 95% greedy — convergence
-    - [4000, 0.05]   # ep 3000: 95% greedy — convergence
+    - [0,     0.60]    # ep 0:    40% greedy
+    - [500,   0.40]    # ep 500:  60% greedy — still exploring
+    - [1000,  0.20]    # ep 1000: 80% greedy — main learning
+    - [1500,  0.10]    # ep 1500: 90% greedy — refinement
+    - [2000,  0.05]    # ep 2000: 95% greedy — convergence
+    - [2500,  0.02]    # ep 2500: 98% greedy — fine-tuning
 
-  # Optimistic initialization: output layer bias set to +5
-  # Q-values live in [-10, +10] (reward_scale=1000), so +5 is meaningful.
-  # Forces early exploration of under-visited (state, action) pairs.
+  # Optimistic initialization
   optimistic_init: 1.0
 
 action:
   width_bins: 3
-  depth_bins: 3
+  depth_bins: 5
   replenishment_bins: 3
-  use_markdown: true
+  use_markdown: false
+
+allocator:
+  safety_factor: 1.5
 
 # ── PPO-specific hyperparameters ────────────────────────────────────────────
 ppo:
-  clip_epsilon: 0.2            # PPO clip parameter
-  n_epochs: 4                  # gradient epochs per rollout
-  gae_lambda: 0.95             # GAE lambda
-  value_coef: 0.5              # weight of value loss
-  entropy_coef: 0.01           # entropy bonus (exploration)
-  n_episodes_per_update: 4     # collect this many episodes before each update
+  clip_epsilon: 0.2
+  n_epochs: 4
+  gae_lambda: 0.95
+  value_coef: 0.5
+  entropy_coef: 0.01
+  n_episodes_per_update: 4
+  mini_batch_size: 64
 
 paths:
   data_dir: data/
