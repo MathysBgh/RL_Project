@@ -99,6 +99,31 @@ ppo:
   n_episodes_per_update: 4
   mini_batch_size: 64
 
+# ── Demand forecaster (Phase 1 — supervised pre-training) ──────────────────
+forecaster:
+  hidden_size: 64                    # GRU hidden dimension
+  n_collection_episodes: 3000       # episodes to collect with random policy
+  n_epochs: 80                      # supervised training epochs
+  lr: 1e-3
+  batch_size: 128
+
+# ── SAC hyperparameters (continuous action space) ───────────────────────────
+sac:
+  lr: 3e-4
+  batch_size: 256
+  replay_buffer_size: 200000
+  gamma: 0.99
+  tau: 0.005
+  hidden_dims: [512, 256, 256]
+  max_order: 12                # tighter bound: ~2-3x typical weekly demand per product
+  target_entropy_scale: 2.0   # target_entropy = -n_products * scale (used if fixed_alpha=null)
+  fixed_alpha: 0.05            # fixed temperature → prevents entropy collapse; set null to use auto-tuning
+  reward_scale: 100.0          # divide stored rewards → Q-values in [-50, +50] range
+  n_episodes_train: 3000
+  n_episodes_eval: 50
+  eval_freq: 100
+  warmup_steps: 1500           # warmup with half-normal distribution around 35% of max_order
+
 paths:
   data_dir: data/
   checkpoint_dir: checkpoints/main/

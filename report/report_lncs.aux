@@ -1,0 +1,49 @@
+\relax 
+\providecommand\hyper@newdestlabel[2]{}
+\providecommand\HyField@AuxAddToFields[1]{}
+\providecommand\HyField@AuxAddToCoFields[2]{}
+\@writefile{toc}{\contentsline {title}{Retail Assortment Optimisation\unskip \ \ignorespaces with Reinforcement Learning}{1}{chapter.1}\protected@file@percent }
+\@writefile{toc}{\authcount {2}}
+\@writefile{toc}{\contentsline {author}{Mathys Bagnah \and Wacil Lakbir}{1}{chapter.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {1}Introduction and Motivation}{1}{section.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Why RL is technically difficult here.}{1}{section*.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Why RL is nonetheless attractive.}{2}{section*.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Contributions.}{2}{section*.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {2}Problem Formulation and Environment}{2}{section.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{State.}{2}{section*.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Action.}{2}{section*.6}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Reward.}{2}{section*.7}\protected@file@percent }
+\newlabel{eq:reward}{{1}{2}{Reward}{equation.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {3}Two-Module Architecture}{3}{section.3}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.1}Module A — Analog Scorer (Cold-Start)}{3}{subsection.3.1}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {3.2}Module B — RL Policy}{3}{subsection.3.2}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Double DQN with Dueling Architecture (DQN).}{3}{section*.8}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{DQN + Online Forecaster (DQN+Forecast) — best agent.}{3}{section*.9}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Other agents trained.}{3}{section*.10}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {1}{\ignorespaces Policy comparison over 20 evaluation episodes. Oracle gap $= (\mu - \mu _\mathrm  {rand})/(\mu _\mathrm  {oracle} - \mu _\mathrm  {rand})\times 100$. $\dagger $ Forecast+SS has privileged access to ground-truth demand statistics not available to any RL agent.}}{4}{table.1}\protected@file@percent }
+\newlabel{tab:results}{{1}{4}{Policy comparison over 20 evaluation episodes. Oracle gap $= (\mu - \mu _\mathrm {rand})/(\mu _\mathrm {oracle} - \mu _\mathrm {rand})\times 100$. $\dagger $ Forecast+SS has privileged access to ground-truth demand statistics not available to any RL agent}{table.1}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces Left: mean reward $\pm $1 std for all policies (dashed red = oracle). Right: full reward distributions as box-plots. DQN+Forecast is the only RL agent to surpass the privileged baseline.}}{4}{figure.1}\protected@file@percent }
+\newlabel{fig:comparison}{{1}{4}{Left: mean reward $\pm $1 std for all policies (dashed red = oracle). Right: full reward distributions as box-plots. DQN+Forecast is the only RL agent to surpass the privileged baseline}{figure.1}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {4}Experimental Results}{4}{section.4}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Evaluation protocol.}{4}{section*.11}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Main finding.}{4}{section*.12}\protected@file@percent }
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces DQN+Forecast training curve (smoothed 50-episode window). The dashed red line marks the Forecast+SS evaluation mean. The agent surpasses the baseline at roughly episode 1\,000.}}{5}{figure.2}\protected@file@percent }
+\newlabel{fig:learning}{{2}{5}{DQN+Forecast training curve (smoothed 50-episode window). The dashed red line marks the Forecast+SS evaluation mean. The agent surpasses the baseline at roughly episode 1\,000}{figure.2}{}}
+\@writefile{toc}{\contentsline {paragraph}{Learning curve.}{5}{section*.13}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{Why DQN+Forecast wins.}{5}{section*.14}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{MC Step-Bandit: a surprisingly strong ablation.}{5}{section*.15}\protected@file@percent }
+\@writefile{toc}{\contentsline {paragraph}{SARSA and PPO underperformance.}{5}{section*.16}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {5}Conclusion}{6}{section.5}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {A}Additional Figures}{6}{section.1}\protected@file@percent }
+\newlabel{app:figures}{{A}{6}{Additional Figures}{section.1}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {3}{\ignorespaces Oracle gap for each policy (percentage of the range $[\mu _\mathrm  {random},\mu _\mathrm  {oracle}]$ achieved). DQN+Forecast closes 65\% of the theoretically achievable range.}}{6}{figure.3}\protected@file@percent }
+\newlabel{fig:oracle}{{3}{6}{Oracle gap for each policy (percentage of the range $[\mu _\mathrm {random},\mu _\mathrm {oracle}]$ achieved). DQN+Forecast closes 65\% of the theoretically achievable range}{figure.3}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {4}{\ignorespaces Approximate reward decomposition: gross margin (positive), stockout penalties (negative), and holding/order costs (negative). DQN+Forecast achieves higher margin and lower stockout penalties than competing policies.}}{7}{figure.4}\protected@file@percent }
+\newlabel{fig:decomp}{{4}{7}{Approximate reward decomposition: gross margin (positive), stockout penalties (negative), and holding/order costs (negative). DQN+Forecast achieves higher margin and lower stockout penalties than competing policies}{figure.4}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {5}{\ignorespaces Left: cumulative reward over the 24-step season for three representative policies. Right: per-step reward for DQN+Forecast. The vertical dotted line marks mid-season new-product introduction (step 12).}}{7}{figure.5}\protected@file@percent }
+\newlabel{fig:cumulative}{{5}{7}{Left: cumulative reward over the 24-step season for three representative policies. Right: per-step reward for DQN+Forecast. The vertical dotted line marks mid-season new-product introduction (step 12)}{figure.5}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {6}{\ignorespaces Stockout rate (fraction of demand unfulfilled) per policy. DQN+Forecast achieves the lowest stockout rate, demonstrating proactive replenishment enabled by the GRU forecaster.}}{8}{figure.6}\protected@file@percent }
+\newlabel{fig:stockout}{{6}{8}{Stockout rate (fraction of demand unfulfilled) per policy. DQN+Forecast achieves the lowest stockout rate, demonstrating proactive replenishment enabled by the GRU forecaster}{figure.6}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {7}{\ignorespaces Total stock weight across 5 stores as a fraction of total capacity over the season. The agent learns to reduce orders near the season end to avoid leftover penalties.}}{8}{figure.7}\protected@file@percent }
+\newlabel{fig:inventory}{{7}{8}{Total stock weight across 5 stores as a fraction of total capacity over the season. The agent learns to reduce orders near the season end to avoid leftover penalties}{figure.7}{}}
+\gdef \@abspage@last{8}

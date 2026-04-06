@@ -2,6 +2,22 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Report
+
+The final deliverable is a **5-page LNCS-format PDF report** located at
+`report/report_lncs.tex`.  It requires `llncs.cls` (download from Springer
+or CTAN and place in the same directory) and compiles with:
+
+```bash
+pdflatex report_lncs.tex && pdflatex report_lncs.tex
+```
+
+Figures are referenced from `../results/` (relative to the report/ directory).
+The main body is exactly 5 pages; additional figures are in an appendix.
+When editing the report, keep the main body ≤ 5 pages and preserve the LNCS
+class (`\documentclass[runningheads]{llncs}`).  Do not touch the appendix
+page count — it is unconstrained.
+
 ## Commands
 
 ```bash

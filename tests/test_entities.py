@@ -215,13 +215,13 @@ class TestMidSeasonIntroduction:
 class TestRetailEnvBasic:
 
     def test_reset_returns_obs_of_correct_shape(self):
-        """obs.shape == (n_stores * obs_size,) where obs_size = 7 + 12*n_products."""
+        """obs.shape == (n_stores * obs_size,) where obs_size = 7 + 15*n_products."""
         cfg = make_cfg()
         env = RetailEnv(cfg)
         obs, info = env.reset()
 
         n_products = cfg["products"]["n_initial"] + cfg["products"]["n_mid_season"]
-        expected_obs_size = 7 + 12 * n_products
+        expected_obs_size = 7 + 15 * n_products
         assert env.obs_size == expected_obs_size, (
             f"obs_size={env.obs_size}, expected {expected_obs_size}"
         )

@@ -544,7 +544,8 @@ class RetailEnv:
             gap = np.maximum(0.0, target_stock - coverage)
 
             # coverage_ratio = what fraction of target we already have (0=empty, 1+=fully covered)
-            coverage_ratio = np.where(target_stock > 0, coverage / target_stock, 0.0)
+            safe_target = np.maximum(target_stock, 1e-8)
+            coverage_ratio = np.where(target_stock > 0, coverage / safe_target, 0.0)
 
             # Normalize enriched features
             target_stock_norm = np.clip(target_stock / 20.0, 0.0, 1.0)

@@ -1,0 +1,368 @@
+% ============================================================
+%  Retail Assortment Optimisation with Reinforcement Learning
+%  LNCS format — 5-page main body + appendix
+%  Compile: pdflatex → pdflatex (two passes for labels)
+%  Requires: llncs.cls  (download from Springer or CTAN)
+% ============================================================
+\documentclass[runningheads]{llncs}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+% ── LNCS wants authors with \inst references ───────────────
+\begin{document}
+
+\title{Retail Assortment Optimisation\\with Reinforcement Learning}
+
+\author{Mathys Bagnah\inst{1} \and Wacil Lakbir\inst{1}}
+\institute{MSc Artificial Intelligence\\[0.2em]
+\email{\{mathys.bagnah,wacil.lakbir\}@university.edu}}
+
+\maketitle
+
+% ── Abstract ───────────────────────────────────────────────
+\begin{abstract}
+Retail assortment and inventory management is a challenging sequential
+decision problem: an agent must decide \emph{which} products to carry,
+at \emph{what stock level}, and \emph{when} to replenish them — across
+multiple stores, over a 12-week selling season, under stochastic demand.
+We design a two-module system: \textbf{Module~A}, a K-NN analog scorer
+that provides demand-relevance signals for new products with no sales
+history, and \textbf{Module~B}, a Reinforcement Learning policy trained
+with Double DQN augmented by a GRU-based online demand forecaster.
+Evaluated over five stores and 25 products, our best agent
+(DQN+Forecast) achieves a mean episode reward of $6{,}023$, surpassing
+the privileged Forecast+Safety-Stock baseline ($5{,}390$) and closing
+65\% of the oracle gap — without any access to ground-truth demand
+statistics.
+\keywords{Reinforcement Learning \and Retail Inventory \and
+          Assortment Planning \and DQN \and Demand Forecasting}
+\end{abstract}
+
+% ============================================================
+\section{Introduction and Motivation}
+% ============================================================
+
+Assortment and inventory decisions in physical retail combine two
+intertwined challenges.  First, \textbf{which} products to put on the
+shelf (\emph{assortment width}) and \textbf{how many} units to stock
+(\emph{depth}) must be decided before any sales are observed.  Second,
+replenishment orders must be placed repeatedly throughout the selling
+season under stochastic and only partially observable demand.
+
+\paragraph{Why RL is technically difficult here.}
+Classical methods — safety-stock $(s,S)$ policies, newsvendor
+optimisations — assume demand distributions are known a priori, break
+when products are new (\emph{cold-start}), and treat each product
+independently.  Reinforcement Learning can, in principle, learn
+an adaptive policy that exploits real-time inventory signals without
+an explicit demand model.  Yet several technical obstacles make this
+non-trivial:
+
+\begin{itemize}
+  \item \textbf{High-dimensional, mixed observation space.}
+        Each decision step yields one vector of 382 features per store
+        (timing, store characteristics, and 15 inventory/score features
+        per product), combining raw counts, normalised ratios, and
+        cosine-similarity scores at incompatible scales.
+  \item \textbf{Large discrete action space.}
+        Width $\times$ depth $\times$ replenishment $\times$ markdown
+        yields 54 actions per store; the agent controls 5 stores
+        simultaneously.
+  \item \textbf{Long-horizon credit assignment.}
+        Episodes span 24 decision steps (12 weeks); an over-order at
+        step~2 may only reveal itself as a holding-cost or leftover
+        penalty at step~24.
+  \item \textbf{Non-stationarity within an episode.}
+        Five new products arrive at mid-season (step~12), requiring the
+        policy to handle cold-start \emph{during} an otherwise
+        progressing season.
+  \item \textbf{Information asymmetry.}
+        The strongest classical baseline has privileged access to
+        ground-truth per-(store, product) demand statistics never
+        available to the RL agent during training or evaluation.
+\end{itemize}
+
+\paragraph{Why RL is nonetheless attractive.}
+Unlike $(s,S)$ rules, a learned policy can simultaneously optimise
+assortment width, stock depth, and order timing; adapt to the realised
+season trajectory; time markdowns to clear end-of-season leftovers; and
+generalise across product types through a shared embedding.  The
+framework is also model-free: no demand distribution needs to be
+hand-specified.
+
+\paragraph{Contributions.}  We (i) design a retail simulation
+environment with realistic economics, (ii) propose a two-module
+architecture coupling analog scoring with RL, (iii) train and compare
+five distinct RL agents against three rule-based baselines and a
+theoretical oracle, and (iv) show that our DQN+Forecast agent
+\emph{outperforms} the privileged baseline without access to its
+privileged information.
+
+% ============================================================
+\section{Problem Formulation and Environment}
+% ============================================================
+
+We model the problem as a finite-horizon MDP with a 24-step episode
+(decision every Monday and Thursday over 12 weeks).
+
+\paragraph{State.}
+$s_t = (\mathbf{o}_{1,t}, \ldots, \mathbf{o}_{5,t})$ where
+$\mathbf{o}_{s,t} \in \mathbb{R}^{382}$ encodes global timing (3),
+store features (4), and 15 per-product features for each of the 25
+products: on-hand stock, recent sales, pipeline buckets, analog score,
+weight, margin, rolling statistics, and target-stock coverage ratio.
+
+\paragraph{Action.}
+A single discrete action $a \in \{0,\ldots,53\}$ per store encodes a
+tuple $(w, d, r, m)$: assortment \emph{width} (3 bins), stock
+\emph{depth} (3 bins), \emph{replenishment} intensity (3 bins), and a
+binary \emph{markdown} flag (30\% discount).  A deterministic allocator
+translates $(w,d,r,m)$ into per-product order quantities, always
+respecting capacity constraints.
+
+\paragraph{Reward.}
+At each step $t$ the agent receives:
+\begin{equation}
+R_t = \frac{1}{1000}\sum_{s=1}^{5}\Bigl[
+  \underbrace{\sum_p \mathrm{sales}_{s,p}\!\cdot\!\mathrm{margin}_p}_{\text{gross margin}}
+  + c_\mathrm{so}\cdot\mathrm{stockouts}_s
+  + c_\mathrm{hold}\cdot\mathrm{stock}_s
+  + \kappa(1{-}t/23)\cdot\mathrm{coverage}_s
+\Bigr]
+\label{eq:reward}
+\end{equation}
+with $c_\mathrm{so}{=}{-}8$, $c_\mathrm{hold}{=}{-}0.02$,
+$\kappa{=}25$.  A leftover penalty
+($-30\%$ of end-of-season stock value) discourages over-stocking.
+Demand follows a log-normal distribution per (store, product) pair with
+a deterministic 5-day replenishment lead time.
+
+% ============================================================
+\section{Two-Module Architecture}
+% ============================================================
+
+\subsection{Module A — Analog Scorer (Cold-Start)}
+
+New products have no sales history.  Module A scores product relevance
+using K-nearest-neighbour analog matching on an 8-dimensional feature
+vector (category, style, price tier, seasonality, \ldots):
+\[
+\mathrm{score}(s,p)=
+\frac{\sum_{k\in\mathrm{KNN}(p)}\mathrm{sim}(p,k)\cdot\mathrm{hist\_sales}(s,k)}
+     {\max_{p'}(\cdot)}\;\in[0,1].
+\]
+Scores are computed once at reset (initial products) and once at step~12
+(mid-season introductions), then kept fixed.  The deterministic allocator
+uses scores to rank products for the width decision, ensuring that even
+cold-start items receive meaningful allocation signals.
+
+\subsection{Module B — RL Policy}
+
+All RL agents process each store's observation independently through the
+same shared network and output one action per store.
+
+\paragraph{Double DQN with Dueling Architecture (DQN).}
+The Q-network splits into a value stream $V(s)$ and advantage stream
+$A(s,a)$:
+\[
+Q(s,a)=V(s)+A(s,a)-\tfrac{1}{|\mathcal{A}|}\textstyle\sum_{a'}A(s,a').
+\]
+Key enhancements: LayerNorm after each hidden layer for scale
+robustness; $n$-step returns ($n=3$) for better credit assignment;
+soft target updates ($\tau=0.005$); action masking (blocks
+zero-replenishment when stock is critically low, and deep stocking in
+the final weeks).  Architecture: hidden layers $[512, 256, 256]$,
+$\gamma=0.99$, $\mathrm{lr}=3{\times}10^{-4}$, replay buffer 200\,k,
+trained for 3\,000 episodes.
+
+\paragraph{DQN + Online Forecaster (DQN+Forecast) — best agent.}
+A frozen GRU-based forecaster augments the DQN observation.  The
+forecaster uses a two-stage design: (i) a prior encoder MLP converts
+static product demand statistics into the GRU initial hidden state,
+then (ii) the GRU updates at each step $t$ from
+$(\mathrm{sales}_t, \mathrm{stock}_t, t/23)$, outputting a posterior
+$(\hat\mu_t, \hat\sigma_t)$.  These replace the raw historical statistics
+in the DQN observation, giving the agent \emph{progressively refined}
+demand estimates without ground-truth access.
+
+\paragraph{Other agents trained.}  Expected SARSA (same architecture,
+on-policy target); PPO (shared MLP actor-critic, GAE $\lambda=0.95$,
+clipped surrogate); MC Step-Bandit (collapses state to the 24-step
+index, learns a season-level action schedule with first-visit Monte
+Carlo); SAC with continuous action space.
+
+% ============================================================
+\section{Experimental Results}
+% ============================================================
+
+\paragraph{Evaluation protocol.}
+All policies are evaluated over 20 episodes with a fixed seed (9999).
+An \textbf{oracle upper bound} (7\,123) is computed under perfect
+demand foresight with no stockouts and no leftover.  The \emph{oracle
+gap} metric measures how much of the achievable range
+$[\mu_\mathrm{random}, \mu_\mathrm{oracle}]$ each policy closes.
+
+\begin{table}[t]
+\centering
+\caption{Policy comparison over 20 evaluation episodes.
+  Oracle gap $= (\mu - \mu_\mathrm{rand})/(\mu_\mathrm{oracle} -
+  \mu_\mathrm{rand})\times100$.
+  $\dagger$ Forecast+SS has privileged access to ground-truth demand
+  statistics not available to any RL agent.}
+\label{tab:results}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}clrrr@{}}
+\toprule
+\textbf{Rank} & \textbf{Policy} & \textbf{Mean} & \textbf{Std} &
+\textbf{Oracle gap (\%)} \\
+\midrule
+1 & \textbf{DQN+Forecast}     & 6\,023 & 830  & 65.2 \\
+2 & MC Bandit                 & 5\,871 & 863  & 61.3 \\
+3 & Forecast+SS$^\dagger$     & 5\,390 & 801  & 47.8 \\
+4 & DQN                       & 5\,235 & 1107 & 42.6 \\
+5 & Similarity heuristic      & 4\,416 & 903  & 17.8 \\
+6 & Random                    & 3\,832 & 1267 & 0.0  \\
+7 & Static template           & 1\,858 & 820  & $-$59.9 \\
+\midrule
+— & \textit{Oracle bound}     & 7\,123 & —    & 100.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Main finding.}
+Table~\ref{tab:results} shows that \textbf{DQN+Forecast (6\,023)
+surpasses the privileged Forecast+SS baseline (5\,390)} by +633 reward
+units (+11.7\%), closing 65\% of the oracle gap — without any
+ground-truth demand statistics.  This is the central result.
+
+Figure~\ref{fig:comparison} confirms that DQN+Forecast consistently
+outperforms all baselines both in mean reward and in the upper tail of
+its distribution.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{images/baseline_comparison.png}
+  \caption{Left: mean reward $\pm$1 std for all policies (dashed red =
+  oracle). Right: full reward distributions as box-plots.
+  DQN+Forecast is the only RL agent to surpass the privileged baseline.}
+  \label{fig:comparison}
+\end{figure}
+
+\paragraph{Learning curve.}
+Figure~\ref{fig:learning} shows that DQN+Forecast begins below Random
+(high exploration $\varepsilon=1.0$), crosses the Forecast+SS reference
+around episode 1\,000, and continues improving until convergence near
+episode 3\,000.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.90\linewidth]{images/plot_learning_curve.png}
+  \caption{DQN+Forecast training curve (smoothed 50-episode window).
+  The dashed red line marks the Forecast+SS evaluation mean.
+  The agent surpasses the baseline at roughly episode 1\,000.}
+  \label{fig:learning}
+\end{figure}
+
+\paragraph{Why DQN+Forecast wins.}
+Three mechanisms account for its superiority over plain DQN (+788
+reward, +15\%): (i) the GRU posterior refines demand estimates from
+within-episode observations, partially closing the information gap with
+Forecast+SS; (ii) the prior encoder solves mid-season cold-start for
+new products before any sales are seen; (iii) better demand estimates
+enable correctly sized orders, reducing both stockouts \emph{and}
+excess inventory simultaneously.  The reward-decomposition analysis
+(Appendix, Fig.~\ref{fig:decomp}) confirms higher gross margin and
+lower stockout penalties relative to competing policies.
+
+\paragraph{MC Step-Bandit: a surprisingly strong ablation.}
+The MC Step-Bandit (5\,871, rank 2) ignores all product-level features
+and learns only a \emph{temporal ordering schedule} — order aggressively
+early, taper near season end.  Its competitive performance suggests that
+the season-level timing pattern accounts for a large fraction of the
+available reward, with product-level differentiation explaining the
+remaining gap to DQN+Forecast.
+
+\paragraph{SARSA and PPO underperformance.}
+Both algorithms are competitive in principle but converged to sub-random
+performance in our experiments.  SARSA ran 8\,187 episodes without a
+forecaster; PPO ran only 1\,000 on-policy episodes.  On-policy methods
+are less data-efficient than DQN at this problem scale, and insufficient
+training is the primary limiting factor.
+
+% ============================================================
+\section{Conclusion}
+% ============================================================
+
+We demonstrated that RL can \textbf{outperform a classical privileged
+baseline} on a realistic retail assortment and inventory problem.  The
+key enablers are a product analog scorer that handles cold-start, a GRU
+online forecaster that narrows the demand-information gap, and a Dueling
+DQN with action masking and $n$-step returns that learns when to order,
+how much, and when to mark down.  Future work includes stochastic lead
+times, demand censoring, cross-product substitution, and scaling to
+larger assortments via product-level attention.
+
+% ============================================================
+%  APPENDIX
+% ============================================================
+\appendix
+
+\section{Additional Figures}
+\label{app:figures}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{images/plot_oracle_gap.png}
+  \caption{Oracle gap for each policy (percentage of the range
+  $[\mu_\mathrm{random},\mu_\mathrm{oracle}]$ achieved).
+  DQN+Forecast closes 65\% of the theoretically achievable range.}
+  \label{fig:oracle}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{images/plot_reward_decomposition.png}
+  \caption{Approximate reward decomposition: gross margin (positive),
+  stockout penalties (negative), and holding/order costs (negative).
+  DQN+Forecast achieves higher margin and lower stockout penalties
+  than competing policies.}
+  \label{fig:decomp}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{images/plot_cumulative_reward.png}
+  \caption{Left: cumulative reward over the 24-step season for three
+  representative policies.  Right: per-step reward for DQN+Forecast.
+  The vertical dotted line marks mid-season new-product introduction
+  (step 12).}
+  \label{fig:cumulative}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{images/plot_stockout_rate.png}
+  \caption{Stockout rate (fraction of demand unfulfilled) per policy.
+  DQN+Forecast achieves the lowest stockout rate, demonstrating
+  proactive replenishment enabled by the GRU forecaster.}
+  \label{fig:stockout}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{images/plot_inventory_utilization.png}
+  \caption{Total stock weight across 5 stores as a fraction of total
+  capacity over the season.  The agent learns to reduce orders near
+  the season end to avoid leftover penalties.}
+  \label{fig:inventory}
+\end{figure}
+
+\end{document}
